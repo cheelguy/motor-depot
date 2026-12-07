@@ -1,0 +1,170 @@
+using System.IO.Compression;
+using System.Xml.Linq;
+using Microsoft.Data.Sqlite;
+
+namespace MotorDepot;
+
+static class Program
+{
+    private static void Main(string[] args)
+    {
+        Verification.Run(args.Length == 1 ? args[0] : "Данные/lab6.db");
+    }
+}
+
+static class Verification
+{
+    public static void Run(string source)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lab6-check-{Guid.NewGuid():N}.db");
+        try
+        {
+            var original = new Database(Path.GetFullPath(source));
+            using (var from = original.Connect())
+            using (var to = new SqliteConnection($"Data Source={path}"))
+            {
+                to.Open();
+                from.BackupDatabase(to);
+            }
+            Check(new Database(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static void Check(Database database)
+    {
+        if (database.Authenticate("ivanov", "wrong-password") is not null)
+            throw new InvalidOperationException("Ошибочный пароль принят.");
+        Console.WriteLine("Неверный пароль → отказ во входе");
+
+        var director = Login(database, "ivanov", "Dir#2026");
+        var routes = Open(database, director, 31);
+        routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "ЛР6", ["route_name"] = "Пробная запись" });
+        var id = (long)routes.ReadTable().Data.Rows.Single(row => Equals(row[1], "ЛР6"))[0]!;
+        routes.SaveRow(id, new Dictionary<string, string?> { ["route_name"] = "Проверка изменения" });
+        var saved = routes.ReadTable().Data.Rows.Single(row => Equals(row[0], id));
+        if (!Equals(saved[2], "Проверка изменения"))
+            throw new InvalidOperationException("Не подтверждено изменение маршрута.");
+        routes.SaveRow(id, new Dictionary<string, string?> { ["route_name"] = "Другое изменение" }, saved);
+        Reject<InvalidOperationException>(() => routes.DeleteRow(id, saved));
+        Reject<SqliteException>(() => routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "ЛР6" }));
+        Reject<ArgumentException>(() => routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = " " }));
+        routes.DeleteRow(id);
+        if (routes.ReadTable().Data.Rows.Any(row => Equals(row[0], id)))
+            throw new InvalidOperationException("Строка маршрута осталась после удаления.");
+        Denied(() => Open(database, director, 11).DeleteRow(1));
+        Console.WriteLine("ivanov: маршруты — добавление, изменение, удаление выполнены; пустой номер, дубль и устаревшее удаление отклонены");
+
+        CheckScenario(database, "petrova", "Hr#2026", 11, 10, "apartment", "15", 21,
+            "сотрудники — изменение выполнено, подвижной состав — доступ запрещён");
+        CheckScenario(database, "smirnov", "Pass#2026", 33, 1, "passengers_count", "301", 34,
+            "пассажиропоток — изменение выполнено, грузоперевозки — доступ запрещён");
+        CheckScenario(database, "kuznetsova", "Cargo#2026", 34, 2, "cargo_volume", "14", 33,
+            "грузоперевозки — изменение выполнено, пассажиропоток — доступ запрещён");
+        CheckScenario(database, "volkov", "Eng#2026", 21, 5, "color", "белый", 42,
+            "подвижной состав — изменение выполнено, выполненные работы — доступ запрещён");
+        CheckScenario(database, "sokolov", "Gar#2026", 42, 1, "hours_spent", "5", 31,
+            "выполненные работы — изменение выполнено, маршруты — доступ запрещён");
+
+        var hr = Login(database, "petrova", "Hr#2026");
+        Denied(() => Open(database, hr, 11).DeleteRow(10));
+        var engineering = Login(database, "volkov", "Eng#2026");
+        Denied(() => Open(database, engineering, 21).SaveRow(null, new Dictionary<string, string?>()));
+        Console.WriteLine("Проверены отдельные флаги W и D при доступе к форме");
+
+        var accessible = database.Menu(director.Id).Where(entry => entry.Library is not null).ToArray();
+        var documents = 0;
+        var tables = 0;
+        foreach (var entry in accessible)
+        {
+            if (entry.Library == "MotorDepot.Documents.dll")
+            {
+                var report = Open(database, director, entry.Id).ReadReport();
+                CheckExport(report);
+                documents++;
+            }
+            if (entry.Library is "MotorDepot.References.dll" or "MotorDepot.Operations.dll")
+            {
+                var table = Open(database, director, entry.Id).ReadTable();
+                CheckLookups(table);
+                tables++;
+            }
+        }
+
+        var usage = Open(database, director, 203);
+        Reject<ArgumentException>(() => usage.SaveRow(null,
+            new Dictionary<string, string?> { ["vehicle_id"] = "1", ["record_date"] = "31.02.2026" }));
+        Reject<SqliteException>(() => Open(database, director, 31).DeleteRow(1));
+        Console.WriteLine("Отклонены некорректная дата и удаление используемого маршрута.");
+        Console.WriteLine($"Открыты {tables} таблиц с подписями внешних ключей и {documents} документов. Проверены книги XLSX.");
+
+        var passwordChange = Open(database, hr, 402);
+        passwordChange.ChangePassword("Hr#2026", "Temporary-2026");
+        if (database.Authenticate("petrova", "Hr#2026") is not null)
+            throw new InvalidOperationException("Старый пароль принят.");
+        Login(database, "petrova", "Temporary-2026");
+        Console.WriteLine("Смена пароля подтверждена повторным входом");
+        var libraries = accessible.Select(entry => entry.Library).Distinct().Count();
+        var reports = accessible.Count(entry => entry.Library == "MotorDepot.Documents.dll");
+        Console.WriteLine($"Меню директора: {accessible.Length} команд, {libraries} DLL, {reports} документов открываются из SQLite");
+    }
+
+    private static Session Login(Database database, string login, string password) =>
+        database.Authenticate(login, password) ?? throw new InvalidOperationException($"Вход {login} не выполнен.");
+
+    private static ItemAccess Open(Database database, Session session, long menuId)
+    {
+        return database.OpenItem(session, menuId);
+    }
+
+    private static void CheckScenario(Database database, string login, string password, long allowed, long key,
+        string field, string value, long forbidden, string description)
+    {
+        var session = Login(database, login, password);
+        var form = Open(database, session, allowed);
+        form.SaveRow(key, new Dictionary<string, string?> { [field] = value });
+        var data = form.ReadTable().Data;
+        var index = data.Columns.ToList().FindIndex(column => column.Name == field);
+        if (data.Rows.Single(row => Equals(row[0], key))[index]?.ToString() != value)
+            throw new InvalidOperationException($"Изменение записи пользователя {login} не подтвердилось.");
+
+        if (database.Menu(session.Id).Any(entry => entry.Id == forbidden))
+            throw new InvalidOperationException($"Закрытый пункт есть в меню пользователя {login}.");
+        Denied(() => Open(database, session, forbidden));
+        Console.WriteLine($"{login}: {description}");
+    }
+
+    private static void CheckLookups(TableData table)
+    {
+        foreach (var (field, lookup) in table.Lookups)
+        {
+            var index = table.Data.Columns.ToList().FindIndex(column => column.Name == field);
+            var labels = lookup.ToDictionary(option => option.Id!.Value, option => option.Text);
+            foreach (var row in table.Data.Rows)
+                if (row[index] is long key && (!labels.TryGetValue(key, out var label) || string.IsNullOrWhiteSpace(label)))
+                    throw new InvalidOperationException($"У ссылки {field} нет подписи.");
+        }
+    }
+
+    private static void CheckExport(DataSnapshot report)
+    {
+        using var output = new MemoryStream();
+        Spreadsheet.Write(output, report);
+        output.Position = 0;
+        using var book = new ZipArchive(output, ZipArchiveMode.Read);
+        using var contents = book.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        XNamespace x = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var sheet = XDocument.Load(contents).Descendants(x + "row").ToArray();
+        if (sheet.Length != report.Rows.Count + 1 || sheet.Any(row => row.Elements(x + "c").Count() != report.Columns.Count))
+            throw new InvalidOperationException("В книге не совпало количество строк или столбцов.");
+    }
+
+    private static void Denied(Action action) => Reject<UnauthorizedAccessException>(action);
+
+    private static void Reject<TException>(Action action) where TException : Exception
+    {
+        try { action(); }
+        catch (TException) { return; }
+        throw new InvalidOperationException($"Ожидалось исключение {typeof(TException).Name}.");
+    }
+}

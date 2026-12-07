@@ -1,0 +1,19 @@
+﻿Автопредприятие
+
+Windows x64, PowerShell.
+
+Распаковать сборку: Expand-Archive -LiteralPath ".\Автопредприятие-Windows-x64.zip" -DestinationPath ".\Автопредприятие-Windows-x64"
+Запустить программу: .\Автопредприятие-Windows-x64\MotorDepot.exe
+Открыть учебную базу из комплекта: .\Автопредприятие-Windows-x64\MotorDepot.exe --db ".\Автопредприятие-Windows-x64\Seed\lab6.db"
+Собрать проект (SDK .NET 10): dotnet build ".\Исходники\MotorDepot.sln" -c Release
+Проверить учебную базу: dotnet run --project ".\Исходники\Проверка" -- ".\Исходники\Данные\lab6.db"
+Добавить администратора в рабочую базу (нужен sqlite3): sqlite3 "$env:LOCALAPPDATA\MotorDepot\lab6.db" ".read Исходники/Данные/Добавление_администратора.sql"
+
+Учебные учётные записи
+admin: Admin#2026
+ivanov: Dir#2026
+petrova: Hr#2026
+smirnov: Pass#2026
+kuznetsova: Cargo#2026
+volkov: Eng#2026
+sokolov: Gar#2026
