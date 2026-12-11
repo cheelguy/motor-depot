@@ -763,10 +763,8 @@ CREATE TABLE menu (
   dll_name      TEXT,
   function_name TEXT,
   display_order INTEGER NOT NULL CHECK (display_order >= 0),
-  source_name   TEXT,
   UNIQUE (parent_id, display_order),
   CHECK ((dll_name IS NULL) = (function_name IS NULL)),
-  CHECK (source_name IS NULL OR dll_name IS NOT NULL),
   CHECK ((menu_id = 0 AND parent_id IS NULL AND dll_name IS NULL)
       OR (menu_id > 0 AND parent_id IS NOT NULL AND parent_id <> menu_id))
 );
@@ -811,7 +809,7 @@ WITH RECURSIVE visible(user_id, menu_id) AS (
   WHERE m.parent_id > 0
 )
 SELECT u.login, m.menu_id, m.parent_id, m.item_name, m.dll_name,
-       m.function_name, m.display_order, m.source_name
+       m.function_name, m.display_order
 FROM visible v JOIN app_user u USING (user_id) JOIN menu m USING (menu_id);
 
 CREATE VIEW lr6_report_01 AS

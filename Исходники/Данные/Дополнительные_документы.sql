@@ -40,10 +40,10 @@ LEFT JOIN unit_ref u USING (unit_id)
 LEFT JOIN operation_type o USING (operation_type_id)
 GROUP BY v.vehicle_id, g.garage_id, n.node_id, o.operation_type_id, u.unit_id
 ORDER BY гараж, гос_номер, узел;
-INSERT INTO menu(menu_id, parent_id, item_name, dll_name, function_name, display_order, source_name) VALUES
-  (316, 300, 'Состав бригад и подчинённость', 'MotorDepot.Documents.dll', 'ShowReport', 15, 'lr6_report_16'),
-  (317, 300, 'Работы по специалистам', 'MotorDepot.Documents.dll', 'ShowReport', 16, 'lr6_report_17'),
-  (318, 300, 'Операции с узлами по ТС и гаражам', 'MotorDepot.Documents.dll', 'ShowReport', 17, 'lr6_report_18');
+INSERT INTO menu(menu_id, parent_id, item_name, dll_name, function_name, display_order) VALUES
+  (316, 300, 'Состав бригад и подчинённость', 'MotorDepot.Documents.dll', 'ShowReport', 15),
+  (317, 300, 'Работы по специалистам', 'MotorDepot.Documents.dll', 'ShowReport', 16),
+  (318, 300, 'Операции с узлами по ТС и гаражам', 'MotorDepot.Documents.dll', 'ShowReport', 17);
 -- Документы получают только роли, уже допущенные к связанным сведениям по ЛР6.
 INSERT INTO user_right(user_id, menu_id, r, w, e, d)
 SELECT user_id, 316, 1, 0, 0, 0 FROM v_user_menu JOIN app_user USING (login) WHERE menu_id = 313

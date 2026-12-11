@@ -9,6 +9,9 @@ Windows x64, PowerShell.
 Проверить учебную базу: dotnet run --project ".\Исходники\Проверка" -- ".\Исходники\Данные\lab6.db"
 Добавить администратора в рабочую базу (нужен sqlite3): sqlite3 "$env:LOCALAPPDATA\MotorDepot\lab6.db" ".read Исходники/Данные/Добавление_администратора.sql"
 
+Обновление существующей базы. Закройте программу, сделайте резервную копию файла lab6.db, затем выполните в PowerShell (нужен sqlite3):
+sqlite3 -bail "$env:LOCALAPPDATA\MotorDepot\lab6.db" ".read Исходники/Данные/Обновление_структуры_меню.sql"
+
 Учебные учётные записи
 admin: Admin#2026
 ivanov: Dir#2026

@@ -31,12 +31,6 @@ FROM (
 JOIN menu m USING (menu_id);
 
 INSERT INTO passed
-SELECT 'Пункты с отсутствующим источником', count(*), 0
-FROM menu m WHERE source_name IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM sqlite_schema t
-                 WHERE t.name = m.source_name AND t.type IN ('table', 'view'));
-
-INSERT INTO passed
 SELECT 'Права на разделы', count(*), 0
 FROM user_right JOIN menu USING (menu_id) WHERE dll_name IS NULL;
 

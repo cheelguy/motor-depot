@@ -80,7 +80,7 @@ public sealed class Database(string path)
         using var connection = Connect();
         using var query = connection.CreateCommand();
         query.CommandText = """
-            SELECT v.menu_id, v.parent_id, v.item_name, v.dll_name, v.function_name, v.source_name
+            SELECT v.menu_id, v.parent_id, v.item_name, v.dll_name, v.function_name
             FROM v_user_menu v JOIN app_user u ON u.login = v.login
             WHERE u.user_id = $user
             ORDER BY v.parent_id, v.display_order
@@ -102,7 +102,7 @@ public sealed class Database(string path)
         using var query = connection.CreateCommand();
         query.Transaction = transaction;
         query.CommandText = """
-            SELECT m.menu_id, m.parent_id, m.item_name, m.dll_name, m.function_name, m.source_name,
+            SELECT m.menu_id, m.parent_id, m.item_name, m.dll_name, m.function_name,
                    r.r, r.w, r.e, r.d
             FROM menu m JOIN user_right r USING (menu_id) JOIN app_user u USING (user_id)
             WHERE m.menu_id = $menu AND r.user_id = $user AND u.is_active = 1
@@ -113,7 +113,7 @@ public sealed class Database(string path)
         using var row = query.ExecuteReader();
         if (!row.Read())
             throw new UnauthorizedAccessException("Доступ к этому пункту меню запрещён.");
-        return new(ReadMenu(row), new(row.GetBoolean(6), row.GetBoolean(7), row.GetBoolean(8), row.GetBoolean(9)));
+        return new(ReadMenu(row), new(row.GetBoolean(5), row.GetBoolean(6), row.GetBoolean(7), row.GetBoolean(8)));
     }
 
     private static bool PasswordMatches(string password, string hash, string salt) =>
@@ -124,7 +124,66 @@ public sealed class Database(string path)
 
     private static MenuEntry ReadMenu(SqliteDataReader row) =>
         new(row.GetInt64(0), row.IsDBNull(1) ? null : row.GetInt64(1), row.GetString(2),
-            StringOrNull(row, 3), StringOrNull(row, 4), StringOrNull(row, 5));
+            StringOrNull(row, 3), StringOrNull(row, 4), SourceForMenu(row.GetInt64(0)));
+
+    private static string? SourceForMenu(long menuId) => menuId switch
+    {
+        11 => "employee",
+        12 => "work_book",
+        13 => "position_ref",
+        14 => "department",
+        21 => "vehicle",
+        22 => "vehicle_model",
+        23 => "garage",
+        31 => "route",
+        32 => "vehicle_route_assignment",
+        33 => "passenger_flow",
+        34 => "cargo_transport",
+        41 => "repair",
+        42 => "work_performance",
+        43 => "maintenance_staff",
+        101 => "vehicle_make",
+        102 => "vehicle_category",
+        103 => "vehicle_state",
+        104 => "cargo_type",
+        105 => "brigade",
+        106 => "work_type",
+        107 => "node_type",
+        108 => "unit_ref",
+        109 => "street",
+        110 => "profession_ref",
+        111 => "specialty_ref",
+        112 => "qualification_ref",
+        113 => "personnel_event_type",
+        114 => "personnel_document_type",
+        115 => "termination_reason",
+        116 => "driver_license_category",
+        117 => "operation_type",
+        201 => "driver",
+        202 => "driver_vehicle_assignment",
+        203 => "vehicle_usage",
+        204 => "vehicle_node",
+        205 => "repair_node_usage",
+        206 => "personnel_event",
+        301 => "lr6_report_01",
+        302 => "lr6_report_02",
+        303 => "lr6_report_03",
+        304 => "lr6_report_04",
+        306 => "lr6_report_06",
+        307 => "lr6_report_07",
+        308 => "lr6_report_08",
+        309 => "lr6_report_09",
+        310 => "lr6_report_10",
+        311 => "lr6_report_11",
+        312 => "lr6_report_12",
+        313 => "lr6_report_13",
+        314 => "lr6_report_14",
+        315 => "lr6_report_15",
+        316 => "lr6_report_16",
+        317 => "lr6_report_17",
+        318 => "lr6_report_18",
+        _ => null
+    };
 
     private static string? StringOrNull(SqliteDataReader row, int index) =>
         row.IsDBNull(index) ? null : row.GetString(index);
