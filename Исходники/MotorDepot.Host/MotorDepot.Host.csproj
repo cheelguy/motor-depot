@@ -8,11 +8,28 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MotorDepot.WinForms/MotorDepot.WinForms.csproj" />
-    <ProjectReference Include="../MotorDepot.References/MotorDepot.References.csproj" />
-    <ProjectReference Include="../MotorDepot.Operations/MotorDepot.Operations.csproj" />
-    <ProjectReference Include="../MotorDepot.Documents/MotorDepot.Documents.csproj" />
-    <ProjectReference Include="../MotorDepot.Help/MotorDepot.Help.csproj" />
-    <ProjectReference Include="../MotorDepot.Settings/MotorDepot.Settings.csproj" />
+  </ItemGroup>
+  <!--
+    Функциональные модули не подключаются к головному модулю при компиляции.
+    Они собираются вместе с решением, копируются рядом с MotorDepot.exe и загружаются
+    во время работы по имени DLL из таблицы menu (явное связывание, MainForm.Resolve).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../MotorDepot.References/MotorDepot.References.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../MotorDepot.Operations/MotorDepot.Operations.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../MotorDepot.Documents/MotorDepot.Documents.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../MotorDepot.Settings/MotorDepot.Settings.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../MotorDepot.Help/MotorDepot.Help.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="../Данные/lab6.db" Link="Seed/lab6.db" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Данные/Добавление_администратора.sql" Link="Seed/Добавление_администратора.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Данные/Обновление_структуры_меню.sql" Link="Seed/Обновление_структуры_меню.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../SQL/03_Запросы_по_заданию.sql" Link="Seed/03_Запросы_по_заданию.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -50,3 +50,16 @@ SELECT * FROM lr6_report_17;
 
 -- Операции с узлами по ТС и гаражам
 SELECT * FROM lr6_report_18;
+
+-- Запросы по заданию (пункты 1–12 списка запросов варианта) параметризованы.
+-- Их текст и параметры хранятся в таблицах report_query и report_parameter
+-- (скрипт 03_Запросы_по_заданию.sql). Просмотр текста запросов:
+SELECT m.item_name, q.query_text
+FROM report_query q JOIN menu m USING (menu_id)
+WHERE m.parent_id = 340
+ORDER BY m.display_order;
+
+-- Параметры запросов: имя в тексте запроса — $name.
+SELECT m.item_name, p.position, p.name, p.caption, p.kind, p.default_value, p.required
+FROM report_parameter p JOIN menu m USING (menu_id)
+ORDER BY m.menu_id, p.position;

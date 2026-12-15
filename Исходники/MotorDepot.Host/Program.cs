@@ -10,6 +10,8 @@ internal static class Program
         {
             Preferences.Load();
             var database = new Database(DatabasePath(args));
+            // Рабочая копия базы от прежней версии программы дополняется запросами по заданию.
+            database.Upgrade(Path.Combine(AppContext.BaseDirectory, "Seed", "03_Запросы_по_заданию.sql"));
             while (true)
             {
                 using var login = new LoginForm(database);

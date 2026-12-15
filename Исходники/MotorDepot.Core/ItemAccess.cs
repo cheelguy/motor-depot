@@ -34,12 +34,41 @@ public sealed class ItemAccess
         return new(snapshot, Catalog.Lookups(db, transaction, table));
     }
 
-    public DataSnapshot ReadReport()
+    /// <summary>
+    /// Выполняет запрос выходного документа с параметрами пользователя.
+    /// Значения, не переданные явно, берутся из описания параметров по умолчанию.
+    /// </summary>
+    public DataSnapshot ReadReport(IReadOnlyDictionary<string, string?>? values = null)
     {
-        using var db = database.Connect();
+        // Документы читаются через соединение только для чтения: запрос не может изменить данные.
+        using var db = database.Connect(readOnly: true);
         using var transaction = db.BeginTransaction(deferred: true);
         var entry = Verify(db, transaction).Entry;
-        return Read(db, transaction, ReportQuery(entry));
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = ReportText(db, transaction, entry);
+        var parameters = LoadParameters(db, transaction, entry.Id);
+        var bound = new Dictionary<string, object>();
+        foreach (var parameter in parameters)
+        {
+            var raw = values is not null && values.TryGetValue(parameter.Name, out var given) ? given : parameter.DefaultValue;
+            bound[parameter.Name] = ParameterValue(parameter, raw);
+            command.Parameters.AddWithValue("$" + parameter.Name, bound[parameter.Name]);
+        }
+        if (bound.TryGetValue("date_from", out var from) && bound.TryGetValue("date_to", out var to) &&
+            from is string start && to is string end && string.CompareOrdinal(start, end) > 0)
+            throw new ArgumentException("Начало периода позже его окончания.");
+        return Read(command);
+    }
+
+    /// <summary>Возвращает описание параметров документа и списки допустимых значений.</summary>
+    public IReadOnlyList<ReportParameter> ReportParameters()
+    {
+        using var db = database.Connect(readOnly: true);
+        using var transaction = db.BeginTransaction(deferred: true);
+        var entry = Verify(db, transaction).Entry;
+        ReportText(db, transaction, entry);
+        return LoadParameters(db, transaction, entry.Id);
     }
 
     public void AssertReadable()
@@ -48,14 +77,109 @@ public sealed class ItemAccess
         Verify(connection, null);
     }
 
-    public string ReportQuery() => ReportQuery(Entry);
-
-    private static string ReportQuery(MenuEntry entry)
+    public string ReportQuery()
     {
-        if (entry.Library != "MotorDepot.Documents.dll" || entry.Function != "ShowReport" ||
-            entry.Source is null || !Regex.IsMatch(entry.Source, @"\Alr6_report_[0-9]{2}\z"))
+        using var db = database.Connect(readOnly: true);
+        using var transaction = db.BeginTransaction(deferred: true);
+        return ReportText(db, transaction, Verify(db, transaction).Entry);
+    }
+
+    private static string ReportText(SqliteConnection db, SqliteTransaction transaction, MenuEntry entry)
+    {
+        if (entry.Library != "MotorDepot.Documents.dll" || entry.Function != "ShowReport")
             throw new InvalidOperationException("Для этого пункта не задан запрос документа.");
-        return $"SELECT * FROM {Identifier(entry.Source)}";
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT query_text FROM report_query WHERE menu_id = $menu";
+        command.Parameters.AddWithValue("$menu", entry.Id);
+        return command.ExecuteScalar() as string
+            ?? throw new InvalidOperationException("Для этого пункта не задан запрос документа.");
+    }
+
+    private static List<ReportParameter> LoadParameters(SqliteConnection db, SqliteTransaction transaction, long menuId)
+    {
+        var raw = new List<(string Name, string Caption, string Kind, string? Source, string? Default, bool Required)>();
+        using (var command = db.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT name, caption, kind, source, default_value, required
+                FROM report_parameter WHERE menu_id = $menu ORDER BY position
+                """;
+            command.Parameters.AddWithValue("$menu", menuId);
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
+                raw.Add((rows.GetString(0), rows.GetString(1), rows.GetString(2),
+                    rows.IsDBNull(3) ? null : rows.GetString(3), rows.IsDBNull(4) ? null : rows.GetString(4),
+                    rows.GetBoolean(5)));
+        }
+
+        var result = new List<ReportParameter>();
+        foreach (var (name, caption, kind, source, value, required) in raw)
+        {
+            var options = Options(db, transaction, kind, source);
+            var initial = kind == "date" && value == "today"
+                ? DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : value;
+            // Для обязательного списка без значения по умолчанию выбирается первый элемент.
+            if (initial is null && required && kind != "date")
+                initial = options.FirstOrDefault()?.Value;
+            result.Add(new(name, caption, kind, required, initial, options));
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<ParameterOption> Options(SqliteConnection db, SqliteTransaction transaction,
+        string kind, string? source)
+    {
+        if (kind == "choice")
+        {
+            return (source ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(part => part.Split('=', 2))
+                .Select(pair => new ParameterOption(pair[0], pair[^1]))
+                .ToArray();
+        }
+        if (kind != "lookup")
+            return [];
+
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = source ?? throw new InvalidOperationException("Для списка параметра не задан запрос.");
+        using var rows = command.ExecuteReader();
+        var result = new List<ParameterOption>();
+        while (rows.Read())
+            result.Add(new(Convert.ToString(rows.GetValue(0), CultureInfo.InvariantCulture),
+                rows.IsDBNull(1) ? "" : rows.GetString(1)));
+        return result;
+    }
+
+    private static object ParameterValue(ReportParameter parameter, string? raw)
+    {
+        raw = raw?.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            if (parameter.Required)
+                throw new ArgumentException($"Укажите параметр «{parameter.Caption}».");
+            return DBNull.Value;
+        }
+        switch (parameter.Kind)
+        {
+            case "date":
+                if (DateOnly.TryParseExact(raw, ["yyyy-MM-dd", "dd.MM.yyyy"], CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var date))
+                    return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                throw new ArgumentException($"Проверьте дату «{parameter.Caption}». Формат: ДД.ММ.ГГГГ.");
+            case "lookup":
+            case "choice":
+                if (!parameter.Options.Any(option => option.Value == raw))
+                    throw new ArgumentException($"Выберите значение параметра «{parameter.Caption}» из списка.");
+                return parameter.Kind == "lookup" &&
+                       long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
+                    ? id
+                    : raw;
+            default:
+                throw new InvalidOperationException("Неизвестный вид параметра документа.");
+        }
     }
 
     public void SaveRow(long? key, IReadOnlyDictionary<string, string?> fields, object?[]? original = null)
@@ -177,6 +301,11 @@ public sealed class ItemAccess
         using var command = db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
+        return Read(command, columns);
+    }
+
+    private static DataSnapshot Read(SqliteCommand command, IReadOnlyList<DataColumn>? columns = null)
+    {
         using var rows = command.ExecuteReader();
         columns ??= Enumerable.Range(0, rows.FieldCount).Select(i => new DataColumn(rows.GetName(i), "", false, false, null)).ToArray();
         var result = new List<object?[]>();

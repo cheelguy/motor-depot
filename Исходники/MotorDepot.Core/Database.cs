@@ -22,11 +22,31 @@ public record GrantedItem(MenuEntry Entry, Rights Rights);
 
 public sealed class Database(string path)
 {
-    public SqliteConnection Connect()
+    /// <summary>
+    /// Дополняет рабочую копию базы, созданную прежней версией программы,
+    /// таблицами и запросами по заданию из сценария обновления.
+    /// </summary>
+    public void Upgrade(string scriptPath)
+    {
+        using var connection = Connect();
+        using (var check = connection.CreateCommand())
+        {
+            check.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'report_query'";
+            if (Convert.ToInt64(check.ExecuteScalar()) > 0)
+                return;
+        }
+        if (!File.Exists(scriptPath))
+            throw new FileNotFoundException("Не найден сценарий обновления базы.", scriptPath);
+        using var upgrade = connection.CreateCommand();
+        upgrade.CommandText = File.ReadAllText(scriptPath);
+        upgrade.ExecuteNonQuery();
+    }
+
+    public SqliteConnection Connect(bool readOnly = false)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true
+            DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite, ForeignKeys = true
         }.ToString());
         connection.Open();
         return connection;
@@ -165,23 +185,6 @@ public sealed class Database(string path)
         204 => "vehicle_node",
         205 => "repair_node_usage",
         206 => "personnel_event",
-        301 => "lr6_report_01",
-        302 => "lr6_report_02",
-        303 => "lr6_report_03",
-        304 => "lr6_report_04",
-        306 => "lr6_report_06",
-        307 => "lr6_report_07",
-        308 => "lr6_report_08",
-        309 => "lr6_report_09",
-        310 => "lr6_report_10",
-        311 => "lr6_report_11",
-        312 => "lr6_report_12",
-        313 => "lr6_report_13",
-        314 => "lr6_report_14",
-        315 => "lr6_report_15",
-        316 => "lr6_report_16",
-        317 => "lr6_report_17",
-        318 => "lr6_report_18",
         _ => null
     };
 

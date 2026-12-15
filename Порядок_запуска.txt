@@ -12,6 +12,11 @@ Windows x64, PowerShell.
 Обновление существующей базы. Закройте программу, сделайте резервную копию файла lab6.db, затем выполните в PowerShell (нужен sqlite3):
 sqlite3 -bail "$env:LOCALAPPDATA\MotorDepot\lab6.db" ".read Исходники/Данные/Обновление_структуры_меню.sql"
 
+Пересобрать автономную версию после изменений (SDK .NET 10):
+dotnet publish ".\Исходники\MotorDepot.Host" -c Release -r win-x64 --self-contained -o ".\Автопредприятие-Windows-x64"
+
+Рабочая копия базы, созданная прежней версией программы, обновляется при запуске автоматически.
+
 Учебные учётные записи
 admin: Admin#2026
 ivanov: Dir#2026

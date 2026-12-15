@@ -91,6 +91,8 @@ static class Verification
             }
         }
 
+        CheckAssignmentQueries(database, director);
+
         var usage = Open(database, director, 203);
         Reject<ArgumentException>(() => usage.SaveRow(null,
             new Dictionary<string, string?> { ["vehicle_id"] = "1", ["record_date"] = "31.02.2026" }));
@@ -107,6 +109,49 @@ static class Verification
         var libraries = accessible.Select(entry => entry.Library).Distinct().Count();
         var reports = accessible.Count(entry => entry.Library == "MotorDepot.Documents.dll");
         Console.WriteLine($"Меню директора: {accessible.Length} команд, {libraries} DLL, {reports} документов открываются из SQLite");
+    }
+
+    private static void CheckAssignmentQueries(Database database, Session director)
+    {
+        // Все 12 запросов по заданию выполняются с параметрами по умолчанию и возвращают строки.
+        var queries = database.Menu(director.Id).Where(entry => entry.ParentId == 340).ToArray();
+        if (queries.Length != 12)
+            throw new InvalidOperationException("В подменю «Запросы по заданию» должно быть 12 запросов.");
+        foreach (var entry in queries)
+        {
+            var report = Open(database, director, entry.Id);
+            if (report.ReadReport().Rows.Count == 0)
+                throw new InvalidOperationException($"Запрос «{entry.Title}» не вернул строк.");
+        }
+
+        // Отбор по автомашине сужает перечень водителей.
+        var drivers = Open(database, director, 341);
+        var all = drivers.ReadReport().Rows.Count;
+        var byVehicle = drivers.ReadReport(new Dictionary<string, string?> { ["vehicle_id"] = "13" }).Rows;
+        if (byVehicle.Count == 0 || byVehicle.Count >= all ||
+            byVehicle.Any(row => !Convert.ToString(row[3])!.Contains("Е345КМ154")))
+            throw new InvalidOperationException("Отбор водителей по автомашине не выполнен.");
+
+        // Пробег за день, месяц и год по одной машине согласован: день не больше месяца, месяц не больше года.
+        var mileage = Open(database, director, 344);
+        double Total(string grain) => mileage.ReadReport(new Dictionary<string, string?>
+            { ["grain"] = grain, ["on_date"] = "2026-10-31", ["vehicle_id"] = "1" }).Rows
+            .Sum(row => Convert.ToDouble(row[3]));
+        if (!(Total("day") <= Total("month") && Total("month") <= Total("year")) || Total("year") <= 0)
+            throw new InvalidOperationException("Пробег за день, месяц и год не согласован.");
+
+        var repairs = Open(database, director, 345);
+        Reject<ArgumentException>(() => repairs.ReadReport(new Dictionary<string, string?> { ["date_from"] = "31.02.2026" }));
+        Reject<ArgumentException>(() => repairs.ReadReport(new Dictionary<string, string?>
+            { ["date_from"] = "2026-12-31", ["date_to"] = "2026-01-01" }));
+        Reject<ArgumentException>(() => repairs.ReadReport(new Dictionary<string, string?> { ["make_id"] = "999999" }));
+        Reject<ArgumentException>(() => Open(database, director, 348).ReadReport(
+            new Dictionary<string, string?> { ["vehicle_id"] = null }));
+
+        // Диспетчеру грузового транспорта недоступен запрос о работах специалистов.
+        var cargo = Login(database, "kuznetsova", "Cargo#2026");
+        Denied(() => Open(database, cargo, 352));
+        Console.WriteLine("Запросы по заданию: 12 запросов выполнены, проверены отбор, период, ошибочные параметры и права");
     }
 
     private static Session Login(Database database, string login, string password) =>

@@ -792,6 +792,35 @@ BEGIN
   SELECT RAISE(ABORT, 'Права выдаются на конечный пункт меню');
 END;
 
+-- Запросы выходных документов и описание их параметров.
+CREATE TABLE report_query (
+  menu_id     INTEGER PRIMARY KEY REFERENCES menu(menu_id) ON DELETE CASCADE,
+  query_text  TEXT NOT NULL CHECK (length(trim(query_text)) > 0),
+  description TEXT
+);
+
+CREATE TABLE report_parameter (
+  menu_id       INTEGER NOT NULL REFERENCES report_query(menu_id) ON DELETE CASCADE,
+  position      INTEGER NOT NULL CHECK (position > 0),
+  name          TEXT NOT NULL CHECK (name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z_]*'),
+  caption       TEXT NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('date', 'lookup', 'choice')),
+  source        TEXT,
+  default_value TEXT,
+  required      INTEGER NOT NULL DEFAULT 1 CHECK (required IN (0, 1)),
+  PRIMARY KEY (menu_id, position),
+  UNIQUE (menu_id, name),
+  CHECK ((kind = 'date') = (source IS NULL))
+);
+
+-- Запрос документа допускается только для команды модуля выходных документов.
+CREATE TRIGGER trg_report_query_document BEFORE INSERT ON report_query
+WHEN (SELECT dll_name IS NOT 'MotorDepot.Documents.dll' OR function_name IS NOT 'ShowReport'
+      FROM menu WHERE menu_id = NEW.menu_id)
+BEGIN
+  SELECT RAISE(ABORT, 'Запрос задаётся только для пункта раздела «Документы».');
+END;
+
 CREATE VIEW v_user_rights AS
 SELECT u.login, m.menu_id, m.item_name, r.r, r.w, r.e, r.d
 FROM user_right r JOIN app_user u USING (user_id) JOIN menu m USING (menu_id)

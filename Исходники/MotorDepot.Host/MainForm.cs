@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
+
 namespace MotorDepot;
 
 internal sealed class MainForm : Form
@@ -6,17 +9,8 @@ internal sealed class MainForm : Form
     private readonly Session session;
     private readonly Panel workspace = new() { Dock = DockStyle.Fill };
 
-    // Явные ссылки на библиотеки и типизированные точки входа из меню.
-    private static readonly Dictionary<(string Library, string Method), Func<ItemAccess, Control>> Modules = new()
-    {
-        [("MotorDepot.References.dll", "OpenCatalog")] = References.Entrypoints.OpenCatalog,
-        [("MotorDepot.Operations.dll", "OpenRegister")] = Operations.Entrypoints.OpenRegister,
-        [("MotorDepot.Documents.dll", "ShowReport")] = Documents.Entrypoints.ShowReport,
-        [("MotorDepot.Settings.dll", "OpenSettings")] = Settings.Entrypoints.OpenSettings,
-        [("MotorDepot.Settings.dll", "ChangePassword")] = Settings.Entrypoints.ChangePassword,
-        [("MotorDepot.Help.dll", "ShowContents")] = Help.Entrypoints.ShowContents,
-        [("MotorDepot.Help.dll", "ShowAbout")] = Help.Entrypoints.ShowAbout
-    };
+    // Загруженные функции модулей. Модуль загружается при первом обращении к его пункту меню.
+    private static readonly Dictionary<(string Library, string Function), Func<ItemAccess, Control>> Loaded = [];
 
     public bool SignOut { get; private set; }
 
@@ -106,8 +100,7 @@ internal sealed class MainForm : Form
     internal void Open(long menuId)
     {
         var item = database.OpenItem(session, menuId);
-        if (!Modules.TryGetValue((item.Entry.Library!, item.Entry.Function!), out var build))
-            throw new InvalidOperationException("Для команды не найдена связанная функция.");
+        var build = Resolve(item.Entry.Library!, item.Entry.Function!);
 
         if (item.Entry.Function is "ShowAbout" or "ShowContents")
         {
@@ -121,5 +114,36 @@ internal sealed class MainForm : Form
         while (workspace.Controls.Count != 0)
             workspace.Controls[0].Dispose();
         workspace.Controls.Add(nextPage);
+    }
+
+    /// <summary>
+    /// Явное связывание с функциональным модулем: DLL загружается во время работы по имени
+    /// из таблицы menu, функция находится по имени в классе Entrypoints этого модуля.
+    /// </summary>
+    private static Func<ItemAccess, Control> Resolve(string library, string function)
+    {
+        if (Loaded.TryGetValue((library, function), out var cached))
+            return cached;
+        if (!Regex.IsMatch(library, @"\AMotorDepot\.[A-Za-z]+\.dll\z") || !Regex.IsMatch(function, @"\A[A-Z][A-Za-z]*\z"))
+            throw new InvalidOperationException("В меню указано недопустимое имя модуля или функции.");
+
+        var path = Path.Combine(AppContext.BaseDirectory, library);
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Не найден модуль {library}. Проверьте комплект программы.", path);
+        try
+        {
+            var assembly = Assembly.LoadFrom(path);
+            var type = assembly.GetType(Path.GetFileNameWithoutExtension(library) + ".Entrypoints", throwOnError: true)!;
+            var method = type.GetMethod(function, BindingFlags.Public | BindingFlags.Static, [typeof(ItemAccess)]);
+            if (method is null || method.ReturnType != typeof(Control))
+                throw new InvalidOperationException($"В модуле {library} нет функции {function}.");
+            var entry = method.CreateDelegate<Func<ItemAccess, Control>>();
+            Loaded[(library, function)] = entry;
+            return entry;
+        }
+        catch (Exception error) when (error is BadImageFormatException or TypeLoadException)
+        {
+            throw new InvalidOperationException($"Модуль {library} не удалось загрузить.", error);
+        }
     }
 }
