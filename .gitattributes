@@ -1,0 +1,2 @@
+# Скрипты написаны для SQLite: GitHub не должен считать их PL/pgSQL.
+*.sql linguist-language=SQL
