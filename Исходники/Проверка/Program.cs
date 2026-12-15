@@ -28,7 +28,12 @@ static class Verification
             }
             Check(new Database(path));
         }
-        finally { File.Delete(path); }
+        finally
+        {
+            // Соединения возвращаются в пул и держат файл открытым: в Windows его нельзя удалить без очистки пула.
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
     }
 
     private static void Check(Database database)
