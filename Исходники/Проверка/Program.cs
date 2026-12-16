@@ -26,7 +26,10 @@ static class Verification
                 to.Open();
                 from.BackupDatabase(to);
             }
-            Check(new Database(path));
+            var copy = new Database(path);
+            CheckRightsUpgrade(copy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source))!,
+                "..", "..", "SQL", "04_Права_пользователей.sql"));
+            Check(copy);
         }
         finally
         {
@@ -97,6 +100,7 @@ static class Verification
         }
 
         CheckAssignmentQueries(database, director);
+        CheckRightsAdministration(database, director);
 
         var usage = Open(database, director, 203);
         Reject<ArgumentException>(() => usage.SaveRow(null,
@@ -157,6 +161,70 @@ static class Verification
         var cargo = Login(database, "kuznetsova", "Cargo#2026");
         Denied(() => Open(database, cargo, 352));
         Console.WriteLine("Запросы по заданию: 12 запросов выполнены, проверены отбор, период, ошибочные параметры и права");
+    }
+
+    private static void CheckRightsUpgrade(Database database, string script)
+    {
+        // База прежней версии без пункта 403 дополняется сценарием при запуске программы.
+        using (var connection = database.Connect())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "DELETE FROM user_right WHERE menu_id = 403; DELETE FROM menu WHERE menu_id = 403;";
+            command.ExecuteNonQuery();
+        }
+        const string presence = "SELECT count(*) FROM menu WHERE menu_id = 403";
+        database.Upgrade(script, presence);
+        database.Upgrade(script, presence);
+        var admin = Login(database, "admin", "Admin#2026");
+        if (!database.Menu(admin.Id).Any(entry => entry.Id == 403))
+            throw new InvalidOperationException("После обновления базы у администратора нет пункта «Права пользователей».");
+        Console.WriteLine("Обновление базы: пункт «Права пользователей» добавлен администратору, повторный запуск ничего не меняет");
+    }
+
+    private static void CheckRightsAdministration(Database database, Session director)
+    {
+        // Пункт настройки прав есть только у администратора.
+        if (database.Menu(director.Id).Any(entry => entry.Id == 403))
+            throw new InvalidOperationException("Пункт «Права пользователей» виден директору.");
+        Denied(() => Open(database, director, 403));
+
+        var admin = Login(database, "admin", "Admin#2026");
+        var rights = Open(database, admin, 403);
+        Denied(() => Open(database, admin, 401).UserRights(admin.Id));
+        var smirnov = rights.Users().Single(user => user.Login == "smirnov");
+        var before = rights.UserRights(smirnov.Id);
+        if (before.Count != database.Menu(admin.Id).Count(entry => entry.Library is not null) ||
+            before.Any(right => !right.Rights.Read && (right.Rights.Write || right.Rights.Edit || right.Rights.Delete)))
+            throw new InvalidOperationException("Список прав пользователя не совпадает с командами меню.");
+        var cargo = before.Single(right => right.MenuId == 34);
+        if (cargo.Rights.Read)
+            throw new InvalidOperationException("У диспетчера пассажирского транспорта уже есть доступ к грузоперевозкам.");
+
+        // Выдать чтение и изменение грузоперевозок, проверить вход, затем вернуть как было.
+        rights.SaveUserRights(smirnov.Id, before, [cargo with { Rights = new(true, false, true, false) }]);
+        var session = Login(database, "smirnov", "Pass#2026");
+        if (!database.Menu(session.Id).Any(entry => entry.Id == 34))
+            throw new InvalidOperationException("Выданное право не появилось в меню пользователя.");
+        var opened = Open(database, session, 34);
+        if (!opened.Rights.Edit || opened.Rights.Write || opened.Rights.Delete)
+            throw new InvalidOperationException("Выданные флаги прав не совпали.");
+        Reject<InvalidOperationException>(() => rights.SaveUserRights(smirnov.Id, before, [cargo]));
+        var granted = rights.UserRights(smirnov.Id);
+        rights.SaveUserRights(smirnov.Id, granted, [cargo]);
+        if (!rights.UserRights(smirnov.Id).SequenceEqual(before))
+            throw new InvalidOperationException("Права не вернулись к исходным.");
+        Denied(() => Open(database, session, 34));
+
+        // Ошибочные изменения отклоняются.
+        Reject<ArgumentException>(() => rights.SaveUserRights(smirnov.Id, before,
+            [cargo with { Rights = new(false, true, false, false) }]));
+        var own = rights.UserRights(admin.Id);
+        Reject<InvalidOperationException>(() => rights.SaveUserRights(admin.Id, own,
+            [own.Single(right => right.MenuId == 403) with { Rights = new(true, false, false, false) }]));
+        var engineer = Login(database, "volkov", "Eng#2026");
+        Denied(() => Open(database, engineer, 403));
+        Console.WriteLine("Права пользователей: администратор выдал и снял доступ smirnov к грузоперевозкам; " +
+                          "устаревшие данные, права без чтения и закрытие пункта самому себе отклонены");
     }
 
     private static Session Login(Database database, string login, string password) =>

@@ -11,3 +11,8 @@ public record ParameterOption(string? Value, string Text)
 }
 public record ReportParameter(string Name, string Caption, string Kind, bool Required, string? DefaultValue,
     IReadOnlyList<ParameterOption> Options);
+public record UserAccount(long Id, string Login, string Employee, bool Active)
+{
+    public override string ToString() => $"{Login} — {Employee}";
+}
+public record MenuRight(long MenuId, string Section, string Title, Rights Rights);

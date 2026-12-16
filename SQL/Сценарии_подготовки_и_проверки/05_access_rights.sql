@@ -115,6 +115,7 @@ INSERT INTO menu(menu_id, parent_id, item_name, dll_name, function_name, display
   (400, 0, 'Разное', NULL, NULL, 4),
   (401, 400, 'Настройка', 'MotorDepot.Settings.dll', 'OpenSettings', 1),
   (402, 400, 'Сменить пароль', 'MotorDepot.Settings.dll', 'ChangePassword', 2),
+  (403, 400, 'Права пользователей', 'MotorDepot.Settings.dll', 'ManageRights', 3),
   (500, 0, 'Справка', NULL, NULL, 5),
   (501, 500, 'Содержание', 'MotorDepot.Help.dll', 'ShowContents', 1),
   (502, 500, 'О программе', 'MotorDepot.Help.dll', 'ShowAbout', 2);

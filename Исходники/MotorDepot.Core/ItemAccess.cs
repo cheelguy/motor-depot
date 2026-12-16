@@ -253,6 +253,136 @@ public sealed class ItemAccess
     public void ChangePassword(string oldPassword, string newPassword) =>
         database.ChangePassword(userId, Entry.Id, oldPassword, newPassword);
 
+    /// <summary>Пользователи программы для настройки прав.</summary>
+    public IReadOnlyList<UserAccount> Users()
+    {
+        using var db = database.Connect(readOnly: true);
+        using var transaction = db.BeginTransaction(deferred: true);
+        RightsAdministration(db, transaction);
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT u.user_id, u.login, e.full_name, u.is_active
+            FROM app_user u JOIN employee e USING (employee_id)
+            ORDER BY u.login
+            """;
+        using var rows = command.ExecuteReader();
+        var result = new List<UserAccount>();
+        while (rows.Read())
+            result.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3)));
+        return result;
+    }
+
+    /// <summary>
+    /// Права пользователя на все конечные пункты меню в порядке меню.
+    /// Пункт без строки в user_right возвращается с пустыми правами.
+    /// </summary>
+    public IReadOnlyList<MenuRight> UserRights(long user)
+    {
+        using var db = database.Connect(readOnly: true);
+        using var transaction = db.BeginTransaction(deferred: true);
+        RightsAdministration(db, transaction);
+        return ReadUserRights(db, transaction, user);
+    }
+
+    /// <summary>
+    /// Сохраняет права пользователя. <paramref name="original"/> — права, которые видел администратор:
+    /// если в базе они уже другие, сохранение отклоняется (оптимистическая блокировка).
+    /// </summary>
+    public void SaveUserRights(long user, IReadOnlyList<MenuRight> original, IReadOnlyList<MenuRight> changed)
+    {
+        using var db = database.Connect();
+        using var transaction = db.BeginTransaction();
+        if (!RightsAdministration(db, transaction).Rights.Edit)
+            throw new UnauthorizedAccessException("Изменение прав запрещено.");
+
+        var current = ReadUserRights(db, transaction, user);
+        if (!current.SequenceEqual(original))
+            throw new InvalidOperationException("Права пользователя изменились. Обновите список.");
+        var known = current.ToDictionary(right => right.MenuId);
+        foreach (var right in changed)
+        {
+            if (!known.ContainsKey(right.MenuId))
+                throw new ArgumentException("Права выдаются только на команды меню.");
+            var (r, w, e, d) = right.Rights;
+            if (!r && (w || e || d))
+                throw new ArgumentException($"Пункт «{right.Title}»: без чтения нельзя выдать добавление, изменение или удаление.");
+        }
+        // Администратор не может закрыть себе этот пункт: иначе права больше некому будет настроить.
+        if (user == userId && changed.FirstOrDefault(right => right.MenuId == Entry.Id) is { } own &&
+            !(own.Rights.Read && own.Rights.Edit))
+            throw new InvalidOperationException("Нельзя снять у себя чтение и изменение пункта «Права пользователей».");
+
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        foreach (var right in changed)
+        {
+            command.Parameters.Clear();
+            command.Parameters.AddWithValue("$user", user);
+            command.Parameters.AddWithValue("$menu", right.MenuId);
+            var (r, w, e, d) = right.Rights;
+            if (!r)
+            {
+                // Пустые права не хранятся: строка удаляется.
+                command.CommandText = "DELETE FROM user_right WHERE user_id = $user AND menu_id = $menu";
+            }
+            else
+            {
+                command.CommandText = """
+                    INSERT INTO user_right(user_id, menu_id, r, w, e, d) VALUES ($user, $menu, 1, $w, $e, $d)
+                    ON CONFLICT (user_id, menu_id) DO UPDATE SET r = 1, w = excluded.w, e = excluded.e, d = excluded.d
+                    """;
+                command.Parameters.AddWithValue("$w", w ? 1 : 0);
+                command.Parameters.AddWithValue("$e", e ? 1 : 0);
+                command.Parameters.AddWithValue("$d", d ? 1 : 0);
+            }
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
+    private GrantedItem RightsAdministration(SqliteConnection db, SqliteTransaction transaction)
+    {
+        var access = Verify(db, transaction);
+        if (access.Entry.Library != "MotorDepot.Settings.dll" || access.Entry.Function != "ManageRights")
+            throw new UnauthorizedAccessException("Настройка прав недоступна в этом пункте.");
+        return access;
+    }
+
+    private static List<MenuRight> ReadUserRights(SqliteConnection db, SqliteTransaction transaction, long user)
+    {
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT count(*) FROM app_user WHERE user_id = $user";
+        command.Parameters.AddWithValue("$user", user);
+        if (Convert.ToInt64(command.ExecuteScalar()) == 0)
+            throw new ArgumentException("Пользователь не найден.");
+
+        // Путь раздела и порядок строк строятся рекурсивно по дереву меню.
+        command.CommandText = """
+            WITH RECURSIVE tree(menu_id, path, sort) AS (
+              SELECT menu_id, item_name, printf('%04d', display_order) FROM menu WHERE parent_id = 0
+              UNION ALL
+              SELECT m.menu_id, t.path || ' / ' || m.item_name, t.sort || '.' || printf('%04d', m.display_order)
+              FROM menu m JOIN tree t ON m.parent_id = t.menu_id
+            )
+            SELECT m.menu_id, p.path, m.item_name,
+                   coalesce(r.r, 0), coalesce(r.w, 0), coalesce(r.e, 0), coalesce(r.d, 0)
+            FROM menu m
+            JOIN tree t ON t.menu_id = m.menu_id
+            JOIN tree p ON p.menu_id = m.parent_id
+            LEFT JOIN user_right r ON r.menu_id = m.menu_id AND r.user_id = $user
+            WHERE m.dll_name IS NOT NULL
+            ORDER BY t.sort
+            """;
+        using var rows = command.ExecuteReader();
+        var result = new List<MenuRight>();
+        while (rows.Read())
+            result.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2),
+                new(rows.GetBoolean(3), rows.GetBoolean(4), rows.GetBoolean(5), rows.GetBoolean(6))));
+        return result;
+    }
+
     private static void AddOriginalCondition(SqliteCommand command, List<DataColumn> columns, object?[] original)
     {
         if (original.Length != columns.Count)

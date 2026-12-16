@@ -67,6 +67,153 @@ public static class Entrypoints
         return page;
     }
 
+    /// <summary>
+    /// Настройка прав пользователей: для выбранного пользователя показываются все команды меню
+    /// с флагами чтения, добавления, изменения и удаления.
+    /// </summary>
+    public static Control ManageRights(ItemAccess item)
+    {
+        var page = Page(item.Title, item.Rights.Edit
+            ? "Выберите пользователя и отметьте права на команды меню. Без чтения остальные права не выдаются."
+            : "Режим просмотра: права можно только посмотреть.");
+        var actions = Ui.Toolbar();
+        var caption = Ui.Label("Пользователь", true);
+        caption.Margin = new Padding(0, 8, 12, 0);
+        var users = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 380, AccessibleName = "Пользователь" };
+        users.Margin = new Padding(0, 4, 12, 0);
+        var save = Ui.Button("&Сохранить", true);
+        var reload = Ui.Button("&Отменить изменения");
+        save.Enabled = item.Rights.Edit;
+        actions.Controls.AddRange([caption, users, save, reload]);
+        page.Controls.Add(actions, 0, 2);
+        var status = Ui.Label("", true);
+        status.Margin = new Padding(3, 4, 3, 6);
+        page.Controls.Add(status, 0, 3);
+
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
+            GridColor = Color.FromArgb(221, 229, 239), CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+            RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false, SelectionMode = DataGridViewSelectionMode.CellSelect, MultiSelect = false,
+            EnableHeadersVisualStyles = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
+            ReadOnly = !item.Rights.Edit, AccessibleName = "Права на команды меню"
+        };
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(230, 237, 247);
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Ui.Ink;
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(214, 230, 249);
+        grid.DefaultCellStyle.SelectionForeColor = Ui.Ink;
+        grid.RowTemplate.Height = Math.Max(27, Preferences.FontSize * 2 + 7);
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Раздел", ReadOnly = true, FillWeight = 34, SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Команда", ReadOnly = true, FillWeight = 38, SortMode = DataGridViewColumnSortMode.NotSortable });
+        string[] flags = ["Чтение", "Добавление", "Изменение", "Удаление"];
+        foreach (var flag in flags)
+            grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = flag, FillWeight = 12 });
+        page.Controls.Add(grid, 0, 4);
+
+        IReadOnlyList<MenuRight> shown = [];
+        var dirty = false;
+        var loading = false;
+
+        void Show(UserAccount user)
+        {
+            loading = true;
+            try
+            {
+                shown = item.UserRights(user.Id);
+                grid.Rows.Clear();
+                foreach (var right in shown)
+                {
+                    var index = grid.Rows.Add(right.Section, right.Title,
+                        right.Rights.Read, right.Rights.Write, right.Rights.Edit, right.Rights.Delete);
+                    grid.Rows[index].Tag = right;
+                }
+                dirty = false;
+                var granted = shown.Count(right => right.Rights.Read);
+                status.Text = $"{user.Login}: доступно {granted} из {shown.Count} команд" +
+                              (user.Active ? "." : ". Учётная запись отключена.");
+            }
+            finally
+            {
+                loading = false;
+            }
+        }
+
+        List<MenuRight> Edited() => grid.Rows.Cast<DataGridViewRow>()
+            .Select(row => (MenuRight)row.Tag! with
+            {
+                Rights = new(Checked(row, 2), Checked(row, 3), Checked(row, 4), Checked(row, 5))
+            })
+            .ToList();
+
+        static bool Checked(DataGridViewRow row, int column) => row.Cells[column].Value is true;
+
+        // Флажок применяется сразу, а не после ухода из ячейки.
+        grid.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (grid.IsCurrentCellDirty)
+                grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        grid.CellValueChanged += (_, e) =>
+        {
+            if (loading || e.RowIndex < 0 || e.ColumnIndex < 2)
+                return;
+            loading = true;
+            var row = grid.Rows[e.RowIndex];
+            if (e.ColumnIndex == 2 && !Checked(row, 2))
+                for (var i = 3; i <= 5; i++)
+                    row.Cells[i].Value = false;      // без чтения остальные права снимаются
+            else if (e.ColumnIndex > 2 && Checked(row, e.ColumnIndex))
+                row.Cells[2].Value = true;           // добавление, изменение и удаление требуют чтения
+            loading = false;
+            dirty = true;
+            status.Text = "Есть несохранённые изменения.";
+        };
+
+        UserAccount? selected = null;
+        users.SelectedIndexChanged += (_, _) => Ui.Try(page, () =>
+        {
+            if (users.SelectedItem is not UserAccount user || user == selected)
+                return;
+            if (dirty && MessageBox.Show(page, "Изменения прав не сохранены. Перейти к другому пользователю?",
+                    item.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                users.SelectedItem = selected;
+                return;
+            }
+            selected = user;
+            Show(user);
+        });
+        save.Click += (_, _) => Ui.Try(page, () =>
+        {
+            if (selected is null)
+                return;
+            grid.EndEdit();
+            var changed = grid.Rows.Cast<DataGridViewRow>().Zip(Edited(), (row, right) => (Before: (MenuRight)row.Tag!, After: right))
+                .Where(pair => pair.After != pair.Before).Select(pair => pair.After).ToList();
+            if (changed.Count == 0)
+            {
+                status.Text = "Изменений нет.";
+                return;
+            }
+            item.SaveUserRights(selected.Id, shown, changed);
+            Show(selected);
+            status.Text += $" Сохранено изменений: {changed.Count}.";
+        });
+        reload.Click += (_, _) => Ui.Try(page, () =>
+        {
+            if (selected is not null)
+                Show(selected);
+        });
+
+        foreach (var user in item.Users())
+            users.Items.Add(user);
+        if (users.Items.Count > 0)
+            users.SelectedIndex = 0;
+        return page;
+    }
+
     private static TableLayoutPanel Page(string title, string detail)
     {
         var page = Ui.Stack(5);

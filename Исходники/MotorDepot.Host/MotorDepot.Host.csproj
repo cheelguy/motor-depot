@@ -31,5 +31,6 @@
     <Content Include="../Данные/Добавление_администратора.sql" Link="Seed/Добавление_администратора.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../Данные/Обновление_структуры_меню.sql" Link="Seed/Обновление_структуры_меню.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../SQL/03_Запросы_по_заданию.sql" Link="Seed/03_Запросы_по_заданию.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../SQL/04_Права_пользователей.sql" Link="Seed/04_Права_пользователей.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

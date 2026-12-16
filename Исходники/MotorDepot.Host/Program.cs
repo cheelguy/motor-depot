@@ -10,8 +10,13 @@ internal static class Program
         {
             Preferences.Load();
             var database = new Database(DatabasePath(args));
-            // Рабочая копия базы от прежней версии программы дополняется запросами по заданию.
-            database.Upgrade(Path.Combine(AppContext.BaseDirectory, "Seed", "03_Запросы_по_заданию.sql"));
+            // Рабочая копия базы от прежней версии программы дополняется запросами по заданию
+            // и пунктом настройки прав пользователей.
+            var seed = Path.Combine(AppContext.BaseDirectory, "Seed");
+            database.Upgrade(Path.Combine(seed, "03_Запросы_по_заданию.sql"),
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'report_query'");
+            database.Upgrade(Path.Combine(seed, "04_Права_пользователей.sql"),
+                "SELECT count(*) FROM menu WHERE menu_id = 403");
             while (true)
             {
                 using var login = new LoginForm(database);

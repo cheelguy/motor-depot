@@ -23,15 +23,15 @@ public record GrantedItem(MenuEntry Entry, Rights Rights);
 public sealed class Database(string path)
 {
     /// <summary>
-    /// Дополняет рабочую копию базы, созданную прежней версией программы,
-    /// таблицами и запросами по заданию из сценария обновления.
+    /// Дополняет рабочую копию базы, созданную прежней версией программы, сценарием обновления.
+    /// Сценарий выполняется, только если запрос-признак вернул 0 (изменений ещё нет).
     /// </summary>
-    public void Upgrade(string scriptPath)
+    public void Upgrade(string scriptPath, string presenceQuery)
     {
         using var connection = Connect();
         using (var check = connection.CreateCommand())
         {
-            check.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'report_query'";
+            check.CommandText = presenceQuery;
             if (Convert.ToInt64(check.ExecuteScalar()) > 0)
                 return;
         }
