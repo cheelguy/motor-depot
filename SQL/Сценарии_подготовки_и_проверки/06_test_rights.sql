@@ -50,32 +50,32 @@ WHERE record_id = 1 AND EXISTS (
 
 BEGIN;
 INSERT INTO route(route_number, route_name)
-SELECT 'ЛР6-тест', 'Проверка добавления'
+SELECT '999', 'Проверка добавления'
 WHERE EXISTS (SELECT 1 FROM v_user_rights WHERE login = 'smirnov' AND menu_id = 31 AND w = 1);
 INSERT INTO passed VALUES ('W: smirnov добавляет маршрут', changes(), 0);
 
 INSERT INTO route(route_number, route_name)
-SELECT 'ЛР6-тест', 'Проверка добавления'
+SELECT '999', 'Проверка добавления'
 WHERE EXISTS (SELECT 1 FROM v_user_rights WHERE login = 'ivanov' AND menu_id = 31 AND w = 1);
 INSERT INTO passed VALUES ('W: ivanov добавляет маршрут', changes(), 1);
 
-UPDATE employee SET apartment = 'ЛР6'
+UPDATE employee SET apartment = '999'
 WHERE employee_id = 10 AND EXISTS (
   SELECT 1 FROM v_user_rights WHERE login = 'ivanov' AND menu_id = 11 AND e = 1
 );
 INSERT INTO passed VALUES ('E: ivanov изменяет сотрудника', changes(), 0);
 
-UPDATE employee SET apartment = 'ЛР6'
+UPDATE employee SET apartment = '999'
 WHERE employee_id = 10 AND EXISTS (
   SELECT 1 FROM v_user_rights WHERE login = 'petrova' AND menu_id = 11 AND e = 1
 );
 INSERT INTO passed VALUES ('E: petrova изменяет сотрудника', changes(), 1);
 
-DELETE FROM route WHERE route_number = 'ЛР6-тест'
+DELETE FROM route WHERE route_number = '999'
 AND EXISTS (SELECT 1 FROM v_user_rights WHERE login = 'smirnov' AND menu_id = 31 AND d = 1);
 INSERT INTO passed VALUES ('D: smirnov удаляет маршрут', changes(), 0);
 
-DELETE FROM route WHERE route_number = 'ЛР6-тест'
+DELETE FROM route WHERE route_number = '999'
 AND EXISTS (SELECT 1 FROM v_user_rights WHERE login = 'ivanov' AND menu_id = 31 AND d = 1);
 INSERT INTO passed VALUES ('D: ivanov удаляет маршрут', changes(), 1);
 SELECT test AS Проверка, actual AS Получено, expected AS Ожидалось FROM passed;

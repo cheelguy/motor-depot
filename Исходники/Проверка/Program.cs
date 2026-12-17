@@ -29,6 +29,8 @@ static class Verification
             var copy = new Database(path);
             CheckRightsUpgrade(copy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source))!,
                 "..", "..", "SQL", "04_Права_пользователей.sql"));
+            CheckValidationUpgrade(copy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source))!,
+                "..", "..", "SQL", "05_Проверки_данных.sql"));
             Check(copy);
         }
         finally
@@ -47,15 +49,15 @@ static class Verification
 
         var director = Login(database, "ivanov", "Dir#2026");
         var routes = Open(database, director, 31);
-        routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "ЛР6", ["route_name"] = "Пробная запись" });
-        var id = (long)routes.ReadTable().Data.Rows.Single(row => Equals(row[1], "ЛР6"))[0]!;
+        routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "99", ["route_name"] = "Пробная запись" });
+        var id = (long)routes.ReadTable().Data.Rows.Single(row => Equals(row[1], "99"))[0]!;
         routes.SaveRow(id, new Dictionary<string, string?> { ["route_name"] = "Проверка изменения" });
         var saved = routes.ReadTable().Data.Rows.Single(row => Equals(row[0], id));
         if (!Equals(saved[2], "Проверка изменения"))
             throw new InvalidOperationException("Не подтверждено изменение маршрута.");
         routes.SaveRow(id, new Dictionary<string, string?> { ["route_name"] = "Другое изменение" }, saved);
         Reject<InvalidOperationException>(() => routes.DeleteRow(id, saved));
-        Reject<SqliteException>(() => routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "ЛР6" }));
+        Reject<SqliteException>(() => routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = "99" }));
         Reject<ArgumentException>(() => routes.SaveRow(null, new Dictionary<string, string?> { ["route_number"] = " " }));
         routes.DeleteRow(id);
         if (routes.ReadTable().Data.Rows.Any(row => Equals(row[0], id)))
@@ -101,6 +103,7 @@ static class Verification
 
         CheckAssignmentQueries(database, director);
         CheckRightsAdministration(database, director);
+        CheckDataValidation(database, director);
 
         var usage = Open(database, director, 203);
         Reject<ArgumentException>(() => usage.SaveRow(null,
@@ -179,6 +182,105 @@ static class Verification
         if (!database.Menu(admin.Id).Any(entry => entry.Id == 403))
             throw new InvalidOperationException("После обновления базы у администратора нет пункта «Права пользователей».");
         Console.WriteLine("Обновление базы: пункт «Права пользователей» добавлен администратору, повторный запуск ничего не меняет");
+    }
+
+    private static void CheckValidationUpgrade(Database database, string script)
+    {
+        // База прежней версии без триггеров проверки дополняется сценарием 05 при запуске программы.
+        using (var connection = database.Connect())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_valid_%'";
+            var names = new List<string>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    names.Add(reader.GetString(0));
+            foreach (var name in names)
+            {
+                command.CommandText = $"DROP TRIGGER \"{name}\"";
+                command.ExecuteNonQuery();
+            }
+        }
+        const string presence = "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_employee_valid_bi'";
+        database.Upgrade(script, presence);
+        database.Upgrade(script, presence);
+        using (var connection = database.Connect())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_valid_%'";
+            var count = Convert.ToInt64(command.ExecuteScalar());
+            if (count != 72)
+                throw new InvalidOperationException($"После обновления базы найдено {count} триггеров проверки вместо 72.");
+            // Все строки учебной базы должны проходить новые проверки: повторная запись строки запускает триггер UPDATE.
+            command.CommandText = "SELECT DISTINCT tbl_name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_valid_bu'";
+            var tables = new List<string>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    tables.Add(reader.GetString(0));
+            using var transaction = connection.BeginTransaction();
+            command.Transaction = transaction;
+            foreach (var table in tables)
+            {
+                command.CommandText = $"UPDATE \"{table}\" SET rowid = rowid";
+                command.ExecuteNonQuery();
+            }
+            // Без Commit транзакция откатывается при выходе из блока: учебная база не меняется.
+            Console.WriteLine($"Обновление базы: добавлено 72 триггера проверки данных, все строки {tables.Count} таблиц им соответствуют");
+        }
+    }
+
+    private static void CheckDataValidation(Database database, Session director)
+    {
+        var tomorrow = DateTime.Today.AddDays(1).ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        var hr = Login(database, "petrova", "Hr#2026");
+        var employees = Open(database, hr, 11);
+        void Wrong(ItemAccess form, long? key, string field, string value, string expected)
+        {
+            try
+            {
+                form.SaveRow(key, new Dictionary<string, string?> { [field] = value });
+            }
+            catch (Exception error) when (error is SqliteException or ArgumentException)
+            {
+                if (!error.Message.Contains(expected, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Для «{value}» получено сообщение: {error.Message}");
+                return;
+            }
+            throw new InvalidOperationException($"Значение «{value}» в поле {field} принято.");
+        }
+
+        // Программа отклоняет дату из будущего до обращения к базе, база — те же правила при любом способе записи.
+        Wrong(employees, 10, "birth_date", tomorrow, "позже сегодняшнего дня");
+        Wrong(employees, 10, "full_name", "Иванов1 Иван", "только русские буквы");
+        Wrong(employees, 10, "full_name", "John Smith", "только русские буквы");
+        Wrong(employees, 10, "house", "!!!", "Дом");
+        Wrong(employees, 10, "apartment", "-5", "Квартира");
+        Wrong(employees, 10, "birth_date", "01.01.2020", "не меньше 16 лет");
+        employees.SaveRow(10, new Dictionary<string, string?> { ["full_name"] = "Салтыков-Щедрин Михаил Евграфович" });
+
+        var smirnov = Login(database, "smirnov", "Pass#2026");
+        Wrong(Open(database, smirnov, 33), 1, "record_date", tomorrow, "позже сегодняшнего дня");
+        Wrong(Open(database, smirnov, 33), 1, "passengers_count", "1000000", "Число пассажиров");
+        var routes = Open(database, director, 31);
+        Wrong(routes, 1, "route_number", "##", "Номер маршрута");
+        var vehicles = Open(database, director, 21);
+        Wrong(vehicles, 1, "color", "123", "Цвет");
+        Wrong(vehicles, 1, "body_number", "XTY52926OK0012345", "VIN");
+        Wrong(vehicles, 1, "received_date", "01.01.1800", "не раньше 01.01.1900");
+        var repairs = Open(database, Login(database, "volkov", "Eng#2026"), 41);
+        Wrong(repairs, 1, "repair_cost", "1000000000000", "Стоимость ремонта");
+
+        using (var connection = database.Connect())
+        using (var command = connection.CreateCommand())
+        {
+            // Прямая запись в базу в обход программы тоже отклоняется.
+            command.CommandText = "UPDATE cargo_transport SET transport_date = date('now', 'localtime', '+1 day') WHERE rowid = 1";
+            Reject<SqliteException>(() => command.ExecuteNonQuery());
+            command.CommandText = "UPDATE passenger_flow SET record_date = 'вчера' WHERE rowid = 1";
+            Reject<SqliteException>(() => command.ExecuteNonQuery());
+        }
+        Console.WriteLine("Проверка данных: отклонены даты из будущего, ФИО с цифрами и латиницей, неверные дом, квартира, " +
+                          "номер маршрута, цвет, VIN и выход за пределы чисел; двойная фамилия через дефис принята");
     }
 
     private static void CheckRightsAdministration(Database database, Session director)

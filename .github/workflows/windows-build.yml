@@ -40,7 +40,7 @@ jobs:
           foreach ($m in $modules) {
             if (-not (Test-Path "publish/MotorDepot.$m.dll")) { throw "Нет модуля MotorDepot.$m.dll" }
           }
-          foreach ($f in 'Seed/lab6.db','Seed/03_Запросы_по_заданию.sql','Seed/04_Права_пользователей.sql','MotorDepot.exe') {
+          foreach ($f in 'Seed/lab6.db','Seed/03_Запросы_по_заданию.sql','Seed/04_Права_пользователей.sql','Seed/05_Проверки_данных.sql','MotorDepot.exe') {
             if (-not (Test-Path "publish/$f")) { throw "Нет файла $f" }
           }
 

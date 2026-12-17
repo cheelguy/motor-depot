@@ -462,7 +462,14 @@ public sealed class ItemAccess
         {
             if (DateOnly.TryParseExact(raw, ["yyyy-MM-dd", "dd.MM.yyyy"], CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var date))
+            {
+                // Данные из будущего не принимаются: дата события не может быть позже сегодняшнего дня.
+                if (date > DateOnly.FromDateTime(DateTime.Today))
+                    throw new ArgumentException($"«{Catalog.Caption(column.Name)}»: дата не может быть позже сегодняшнего дня.");
+                if (date.Year < 1900)
+                    throw new ArgumentException($"«{Catalog.Caption(column.Name)}»: укажите дату не раньше 01.01.1900.");
                 return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
             throw new ArgumentException($"Проверьте дату «{Catalog.Caption(column.Name)}». Формат: ДД.ММ.ГГГГ.");
         }
         if (column.Type == "INTEGER")

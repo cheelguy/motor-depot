@@ -17,6 +17,8 @@ internal static class Program
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'report_query'");
             database.Upgrade(Path.Combine(seed, "04_Права_пользователей.sql"),
                 "SELECT count(*) FROM menu WHERE menu_id = 403");
+            database.Upgrade(Path.Combine(seed, "05_Проверки_данных.sql"),
+                "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_employee_valid_bi'");
             while (true)
             {
                 using var login = new LoginForm(database);
